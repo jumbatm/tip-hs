@@ -1,3 +1,5 @@
+// CHECK-ONLY
+
 main() {
     var x,y,z,a,b;
     z = a+b;

@@ -1,3 +1,5 @@
+// CHECK-ONLY
+
 f() {
     var a,b,d,e,tmp;
     a = &d;

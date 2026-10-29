@@ -1,3 +1,5 @@
+// CHECK-ONLY
+
 main() {
     var a,b,c,p,x,y,z;
     a = &x;
