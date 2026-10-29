@@ -128,6 +128,15 @@ evalExpr (TP.Binary op (TP.Located _ lhs) (TP.Located _ rhs)) = do
   r <- evalExpr rhs >>= readValue
   RValue <$> evalBinOp op l r
   where
+    evalBinOp TP.Equal Null Null = pure $ Integer 1
+    evalBinOp TP.Equal Null other = evalBinOp TP.Equal other Null
+    evalBinOp TP.Equal (FunctionValue _) Null = pure $ Integer 0
+    evalBinOp TP.Equal (AddressOf _) Null = pure $ Integer 0
+    evalBinOp TP.Equal (AddressOf laddr) (AddressOf raddr) =
+      pure $
+        Integer
+          (if laddr == raddr then 1 else 0)
+    evalBinOp TP.Equal (FunctionValue (Function lfname _ _)) (FunctionValue (Function rfname _ _)) = pure $ Integer (if lfname == rfname then 1 else 0)
     evalBinOp bop (Integer a) (Integer b) = pure . Integer $ case bop of
       TP.Add -> a + b
       TP.Subtract -> a - b
