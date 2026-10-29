@@ -76,45 +76,37 @@ simpleExprP :: TipParser (Located Expression)
 simpleExprP = chainl1 termP (buildBinary <$> termOpP)
 
 unOpP :: TipParser UnOp
-unOpP = Negate <$ char '-'
+unOpP = Negate <$ char '-' <|> AddressOf <$ char '&'
 
 termP :: TipParser (Located Expression)
 termP = chainl1 factorP (buildBinary <$> factorOpP)
 
 factorP :: TipParser (Located Expression)
-factorP = foldl (flip ($)) <$> atomP <*> many trailing <|> (buildUnary <$> annotateLoc unOpP <*> factorP)
+factorP = fieldAccessP <|> (buildUnary <$> annotateLoc unOpP <*> factorP)
   where
-    trailing :: TipParser (Located Expression -> Located Expression)
-    trailing = flip buildCall <$> parens (expressionP `sepBy` char ',') <|> buildRecordAccess <$> (char '.' *> annotateLoc identifierP)
-
     buildUnary :: Located UnOp -> Located Expression -> Located Expression
     buildUnary (Located loc op) expr = Located loc (Unary op expr)
 
-    buildRecordAccess :: Located String -> Located Expression -> Located Expression
-    buildRecordAccess field base = atLoc field (RecordAccess base field)
-
-    buildCall :: Located Expression -> [Located Expression] -> Located Expression
-    buildCall callee args = atLoc callee (Call callee args)
+fieldAccessP :: TipParser (Located Expression)
+fieldAccessP = foldl' (\expr field -> atLoc expr (RecordAccess expr field)) <$> dereferenceP <*> many (char '.' *> annotateLoc identifier)
 
 dereferenceP :: TipParser (Located Expression)
 dereferenceP = annotateLoc (Unary <$> (Dereference <$ char '*') <*> dereferenceP) <|> atomP
 
 callP :: TipParser (Located Expression)
-callP = foldl' buildCall <$> annotateLoc idP <*> many (parens (expressionP `sepBy` char ','))
+callP = foldl' buildCall <$> calleeP <*> many (parens (expressionP `sepBy` char ','))
   where
+    calleeP :: TipParser (Located Expression)
+    calleeP = annotateLoc idP <|> parens expressionP
+
     buildCall :: Located Expression -> [Located Expression] -> Located Expression
-    buildCall = undefined
+    buildCall callee args = atLoc callee $ Call callee args
 
 atomP :: TipParser (Located Expression)
 atomP =
   annotateLoc (keyword "alloc" *> (Alloc <$> factorP))
     <|> annotateLoc (intP <|> recordP <|> (NullLiteral <$ try (keyword "null")) <|> (InputLiteral <$ try (keyword "input")))
-    <|> (buildAddrOf <$> optional (annotateLoc (char '&')) <*> annotateLoc idP)
-    <|> parens expressionP
-  where
-    buildAddrOf addr x = case addr of
-      Just (Located loc _) -> Located loc (Unary AddressOf x)
-      Nothing -> x
+    <|> callP
 
 recordP :: TipParser Expression
 recordP = braces $ Record <$> ((,) <$> identifier <*> (char ':' *> expressionP)) `sepBy` char ','
