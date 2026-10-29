@@ -1,8 +1,8 @@
 # Example test failures
 
-Baseline: 2026-10-29, `ltomzoln`, after the `*` / `.` precedence fix. record2–5 now pass, and record6 fails with its intended error, so it has moved to bucket 6. Previous baselines: 27 failures (2026-10-24, `ulsnzoxw`, after dead-variable tombstoning), 27 failures (2026-10-20, after the `// CHECK-ONLY` directive), 50 failures (2026-10-20, after `null`/`input` evaluation), 54 failures (2026-10-15, `lwpqlokk`).
+Baseline: 2026-10-29, `vwrxmrqu`, after `==` was extended to pointers, functions and `null`. All six bucket-2 files now pass. Previous baselines: 23 failures (2026-10-29, `ltomzoln`, after the `*` / `.` precedence fix), 27 failures (2026-10-24, `ulsnzoxw`, after dead-variable tombstoning), 27 failures (2026-10-20, after the `// CHECK-ONLY` directive), 50 failures (2026-10-20, after `null`/`input` evaluation), 54 failures (2026-10-15, `lwpqlokk`).
 
-Result of `stack test`: **136 examples, 23 failures, 20 pending**. All 23 failures are in `ExamplesSpec`; `ParserSpec` is green. The 20 pending are the `// XFAIL: no main function` files.
+Result of `stack test`: **136 examples, 17 failures, 20 pending**. All 17 failures are in `ExamplesSpec`; `ParserSpec` is green. The 20 pending are the `// XFAIL: no main function` files.
 
 Failures are grouped by **root cause**, not by error text. Some error messages point away from the cause. For example, `no Add defined on Null and Null` is really a read of two uninitialised variables, because `var` initialises every variable to `Null`.
 
@@ -13,19 +13,18 @@ Failures are grouped by **root cause**, not by error text. Some error messages p
 
 | # | Bucket | Kind | Count | Δ since previous baseline |
 |---|--------|------|------:|---:|
-| 1 | `*` binds looser than `.` field access | Fixed | 0 | −5 |
-| 2 | `==` / `>` only defined on integers | Interpreter gap | 6 | — |
+| 1 | `*` binds looser than `.` field access | Fixed | 0 | — |
+| 2 | `==` only defined on integers | Fixed | 0 | −6 |
 | 3 | Reads of uninitialised variables | Program/semantics | 4 | — |
 | 4 | `main` takes parameters | Interpreter gap | 2 | — |
 | 5 | Meant to be rejected by static analysis | Expected error | 6 | — |
-| 6 | Intentional runtime error | Expected error | 4 | +1 |
+| 6 | Intentional runtime error | Expected error | 4 | — |
 | 7 | Not a runnable program (parser test only) | Not runnable | 1 | — |
-| | **Total** | | **23** | −4 |
+| | **Total** | | **17** | −6 |
 
 ```mermaid
 flowchart LR
-  F["23 failures"] --> B2["2: non-int comparison (6)"]
-  F --> B3["3: uninitialised reads (4)"]
+  F["17 failures"] --> B3["3: uninitialised reads (4)"]
   F --> B4["4: main params (2)"]
   F --> B5["5: should be statically rejected (6)"]
   F --> B6["6: intentional runtime error (4)"]
@@ -63,26 +62,30 @@ These count as passes, but they only show that the program parses. The interpret
 
 record2–5 now pass. record6 now fails with `no such field bbb`, which is the intended behaviour, so it has moved to bucket 6.
 
-## 2. `==` / `>` only defined on integers (6)
+## 2. `==` only defined on integers (fixed)
 
-**Symptom:** `no Equal defined on AddressOf Cell (<ioref>) and Null` (and similar, with function values or two addresses)
+**Was:** `no Equal defined on AddressOf Cell (<ioref>) and Null` (and similar, with function values or two addresses). `evalBinOp` only matched `Integer`/`Integer`, but TIP allows `==` on pointers, on functions, and against `null`.
 
-**Cause:** [`evalBinOp`](src/TipInterpreter.hs#L131-L139) only matches `Integer`/`Integer`. TIP allows `==` on pointers, on functions, and against `null`.
+**Fix:** [`evalBinOp`](src/TipInterpreter.hs#L131-L147) now has `==` cases before the integer case:
 
-| File | Comparison | Expected after fix |
+- `null` is equal to `null` and unequal to every other value.
+- Pointers compare by cell identity. `CellValue` derives `Eq`, which compares the underlying `IORef`s. `==` never reads the cell, so comparing dangling pointers works.
+- Functions compare by name. This is sound because `FunctionValue` is only created from top-level functions, whose names are unique.
+
+Any other mix of kinds (e.g. a pointer with a function) still fails with `no Equal defined on …`; a type checker would reject those programs. `>` is still integer-only, so err_cmpfunc (`f > g`) stays in bucket 5.
+
+| File | Comparison | Result |
 |------|-----------|--------------------|
-| interpreter_test | `x == y` (pointers), `u == v` (functions) | pass; this is an upstream interpreter test that expects `ret == 0` |
+| interpreter_test | `x == y` (pointers), `u == v` (functions) | pass (an upstream interpreter test that expects `ret == 0`) |
 | cmpfunc | `f == g` | pass |
-| err_cmpfunc2 | `f == g` (different arities) | pass at runtime; it's only a *type* error |
-| err_cmpfunc3 | `f == g` (different arities) | pass at runtime; it's only a *type* error |
+| err_cmpfunc2 | `f == g` (different arities) | pass; it's only a *type* error |
+| err_cmpfunc3 | `f == g` (different arities) | pass; it's only a *type* error |
 | a1 | `l == null` (list traversal in `map`) | pass |
 | map | `l == null` (list traversal in `map`) | pass |
 
-Pointer equality needs an identity comparison on `IORef`. `CellValue` now derives `Eq` (it was added for scope cleanup), so this only needs an `evalBinOp` case. Function equality needs either a name comparison or an identity token. `null` comparisons need `Null` to be equal to itself and unequal to any address.
-
 ## 3. Reads of uninitialised variables (4)
 
-**Symptom:** various; the value read is the `Null` from [`withVars`](src/TipInterpreter.hs#L197-L198)
+**Symptom:** various; the value read is the `Null` from [`withVars`](src/TipInterpreter.hs#L205-L206)
 
 | File | Read | Error |
 |------|------|-------|
@@ -99,7 +102,7 @@ These are analysis examples (available expressions, Andersen, Steensgaard) and w
 
 **Files:** cfg (`main(n)`), parametrized_main (`main(x, y)`)
 
-**Cause:** [`evalProgram`](src/TipInterpreter.hs#L208-L219) always calls `main` with `[]`. In TIP, `main`'s parameters are read from the input stream. The input source exists, so this only needs `evalProgram` to read one value per parameter (plus `// INPUT:` lines in both files).
+**Cause:** [`evalProgram`](src/TipInterpreter.hs#L216-L227) always calls `main` with `[]`. In TIP, `main`'s parameters are read from the input stream. The input source exists, so this only needs `evalProgram` to read one value per parameter (plus `// INPUT:` lines in both files).
 
 ## 5. Meant to be rejected by static analysis (6)
 
@@ -114,7 +117,7 @@ The interpreter fails on these at runtime with a sensible error. The programs ar
 | err_notlocal2 | `*f = 10` on a function | `no Dereference defined for FunctionValue Function f` |
 | err_cmpfunc | `f > g` (type error) | `no GreaterThan defined on FunctionValue Function f and FunctionValue Function g` |
 
-Related files that are counted in other buckets: err_cmpfunc2/3 (2), record6 (1, bucket 6). err_unify1 passes at runtime; its error is purely a type error.
+Related files: record6 is counted in bucket 6. err_cmpfunc2, err_cmpfunc3 and err_unify1 pass at runtime, because their errors are purely type errors.
 
 ## 6. Intentional runtime error (4)
 
@@ -139,8 +142,7 @@ ptr6 is a pointer-analysis example that was never meant to run, so it overlaps w
 
 These fixes clear the most failures:
 
-- **Support `==` on pointers, functions and `null`** in [`evalBinOp`](src/TipInterpreter.hs#L131-L139) (bucket 2, 6 failures).
 - **Expected-error tests:** an `// EXPECT-ERROR: <substring>` directive in [ExamplesSpec.hs](test/ExamplesSpec.hs), next to `XFAIL`, `INPUT` and `CHECK-ONLY`, would let buckets 5 and 6 (10 failures, and arguably bucket 3) become real tests that check the error.
 - **Mark parsing.tip `// CHECK-ONLY`** (bucket 7, 1 failure).
-- **Read `main`'s arguments from input** in [`evalProgram`](src/TipInterpreter.hs#L208-L219) (bucket 4, 2 failures).
+- **Read `main`'s arguments from input** in [`evalProgram`](src/TipInterpreter.hs#L216-L227) (bucket 4, 2 failures).
 - **Swap `CHECK-ONLY` for `// INPUT:`** on the parse-only examples, so that they actually execute.
